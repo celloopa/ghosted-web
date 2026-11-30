@@ -1,9 +1,11 @@
+# syntax=docker/dockerfile:1.7
 # ============================================================
 # Stage 1 — Builder
 # Installs all workspace dependencies and produces the Next.js
 # standalone bundle at apps/web/.next/standalone.
 # ============================================================
-FROM node:22-slim AS builder
+# Pinned (node 22.23.5, the 22-slim of 2026-11-24; OPS-247). To update: the newest 22.x-slim tag and digest on Docker Hub.
+FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS builder
 
 # Enable pnpm via corepack (ships with Node 22).
 RUN corepack enable && corepack prepare pnpm@11.0.3 --activate
@@ -17,7 +19,9 @@ COPY packages/core/package.json ./packages/core/
 COPY apps/web/package.json       ./apps/web/
 
 # Install all workspace deps (frozen — same versions as lock file).
-RUN pnpm install --frozen-lockfile
+# The pnpm store is a BuildKit cache mount, so a lockfile change downloads only what changed.
+RUN --mount=type=cache,id=ghosted-web-pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile --store-dir=/pnpm/store
 
 # Copy remaining source code.
 COPY packages/core/ ./packages/core/
@@ -25,14 +29,16 @@ COPY apps/web/       ./apps/web/
 
 # Build the Next.js app.  next.config.ts sets output:'standalone',
 # which emits a self-contained server at apps/web/.next/standalone.
-RUN pnpm --filter web build
+# .next/cache is a BuildKit cache mount, so a small source change rebuilds incrementally.
+RUN --mount=type=cache,id=ghosted-web-next-cache,target=/build/apps/web/.next/cache \
+    pnpm --filter web build
 
 
 # ============================================================
 # Stage 2 — Runner
 # Minimal image: only the standalone bundle + runtime deps.
 # ============================================================
-FROM node:22-slim AS runner
+FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS runner
 
 # --- System runtime dependencies --------------------------------
 
@@ -79,7 +85,8 @@ RUN printf '#import "@preview/modern-cv:0.9.0": *\n#show: resume.with(author: (f
 # codex CLI — the deployed house account generates via the Codex (ChatGPT)
 # subscription. Pinned to the version validated locally. The linux-x64 platform
 # binary is pulled as an optional dependency on this linux/amd64 build.
-RUN npm install -g @openai/codex@0.125.0 \
+RUN --mount=type=cache,id=ghosted-web-npm,target=/root/.npm \
+    npm install -g @openai/codex@0.125.0 \
     && codex --version
 
 # ---------------------------------------------------------------

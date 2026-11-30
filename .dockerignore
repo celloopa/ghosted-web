@@ -27,6 +27,7 @@ apps/*/.ghosted-local
 **/test/
 
 # CI / tooling configs.
+.github
 .claude
 supabase
 docs
